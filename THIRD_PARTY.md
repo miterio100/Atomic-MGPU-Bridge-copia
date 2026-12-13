@@ -1,5 +1,15 @@
 # Third-Party Components
 
+## ReShade runtime patch
+
+The release workflow builds ReShade from the exact pinned source commit in
+`VENDOR_LOCK.md`, applies `patches/reshade-pre-device.patch`, and packages the
+resulting `dxgi.dll` with ReShade's `LICENSE.md` as `ReShade-LICENSE.md`. The
+patch adds the callback used by the add-on to create and retain the configured
+neural GPU device before ReShade forwards the game's first D3D12 device call.
+The patched proxy and add-on are a matched pair; stock ReShade does not provide
+this callback.
+
 ## ReShade add-on API headers
 
 `ext/reshade/` is **not committed to this repository**. It is fetched at

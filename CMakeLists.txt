@@ -26,6 +26,7 @@ endif()
 add_library(mgpu_bridge SHARED
     ${MGPU_RC_SOURCES}
     src/dllmain.cpp
+    src/early_preclaim.cpp
     src/ngx_forwarder.cpp
     src/diag.cpp
     src/dred.cpp
@@ -113,6 +114,7 @@ add_library(mgpu_bridge SHARED
     src/cursormap.cpp
     src/live_panel.cpp
 )
+message(STATUS "MGPU: pre-device neural adapter callback ENABLED - matching patched ReShade proxy is built by CI")
 
 # The NGX snippet checks the caller module. Keep feature calls in this
 # separately named module so its caller identity contains "nvngx.dll".

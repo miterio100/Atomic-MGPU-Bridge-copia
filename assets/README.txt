@@ -27,10 +27,10 @@ WHAT YOU NEED
 - For HDR: turn on HDR in Windows' display settings. The picture follows each
   game's own HDR setting; HDR=1 also turns SDR games into HDR.
 
-- ReShade 6.8.0 or newer, the version WITH ADD-ON SUPPORT (reshade.me).
-  The effects-only version never loads add-ons and does not say so. If
-  ReShade.log has no line saying the "Atomic MGPU Bridge" add-on was
-  registered, this is why. You do not need any effect packages.
+- The matching dxgi.dll included in this download. It is ReShade 6.8.0 with
+  the pre-device callback required to create the neural GPU before the game.
+  Keep this dxgi.dll beside the game executable; a stock ReShade update does
+  not include the callback. Back up your current dxgi.dll before replacing it.
 
 - A DirectX 12 game. DirectX 11 games are experimental (DX11=1 in mgpu.ini).
   Vulkan games are not supported.
@@ -48,8 +48,10 @@ INSTALL
 including ReShade and finding your nvngx_dlssnr.dll - is available to Patreon
 supporters.)
 
-You need ReShade with add-on support (reshade.me, the "with full add-on
-support" download), installed into the game first.
+The download includes the matching patched ReShade proxy. Back up the current
+proxy in the game folder, then replace it with the included dxgi.dll. If the
+existing proxy is named d3d12.dll, rename the included file to d3d12.dll when
+copying it. The included proxy has add-on support and the early-device callback.
 
 Everything goes in the folder that holds the game's .exe. In Steam:
 right-click the game -> Manage -> Browse local files, then go down until you
@@ -59,9 +61,11 @@ When you are done it should look like this:
 
 <the folder with the game .exe>\
     Game.exe                          the game
-    dxgi.dll                          ReShade with add-on support (made by the
-                                      ReShade installer; some games use
-                                      d3d12.dll instead - either is fine)
+    dxgi.dll                          <- matching patched ReShade from this
+                                         download (some games use d3d12.dll;
+                                         install the included proxy under the
+                                         same name ReShade currently uses)
+    ReShade-LICENSE.md                license for the included ReShade proxy
     ReShade.ini                       made by ReShade on first run
     nvngx.dll_mgpu_bridge.addon64     <- from this download
     mgpu.ini                          <- from this download
@@ -102,6 +106,11 @@ When you are done it should look like this:
    neural rendering module refuses to work.
 
 4. Each game folder needs its own mgpu.ini, beside the add-on.
+
+5. Set PreclaimNeuralAdapter in mgpu.ini to a unique part of the neural
+   adapter's Windows name. For this PC the shipped value is RTX 5080. The
+   startup log must contain "PRE-DEVICE NEURAL CLAIM succeeded"; otherwise
+   the driver order workaround did not activate.
 
 FIRST RUN
 ---------

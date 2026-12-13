@@ -122,6 +122,7 @@ const char *about_build()   { return MGPU_SOURCE_TAG ", built " __DATE__; }
 #include "panel_anim.hpp"    // PA1
 
 #include "adapter.hpp"
+#include "early_preclaim.hpp"
 #include "diag.hpp"
 #include "gpu1_context.hpp"
 #include "calibrator.hpp"
@@ -334,6 +335,7 @@ static void on_init_device(reshade::api::device *device)
     // here - brief rule 2 defers it to the swapchain-derived game LUID
     // (on_init_swapchain).
     mgpu::adapter::on_device(device);
+    mgpu::early_preclaim::report();
 
     // ---- R101b RETRACTED. init_device was the wrong place. ----
     //
@@ -6086,4 +6088,20 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
         break;
     }
     return TRUE;
+}
+
+// The matching ReShade proxy looks for this exported callback when loading
+// add-ons. Pin the module because the preclaimed D3D12 device is retained for
+// the process lifetime and its ownership state must outlive ReShade reloads.
+extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE reshade_module)
+{
+    (void)reshade_module;
+    if (addon_module != mgpu::module_handle())
+        return false;
+
+    HMODULE pinned = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                       GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&AddonInit), &pinned);
+    return true;
 }

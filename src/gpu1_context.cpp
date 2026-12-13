@@ -48,6 +48,7 @@
                      // mutex was NOT taken, so it cannot be guarded by it.
 
 #include "adapter.hpp"
+#include "early_preclaim.hpp"
 #include "diag.hpp"
 #include "gpu1_context.hpp"
 #include "archspoof.hpp"   // AS1
@@ -292,9 +293,18 @@ bool create_device(const adapter::selection_result &sel)
 
     // GC1 (LR175): the crash recorder must be on before the device is made.
     mgpu::dred::enable_if_asked(ui_ini_read("GpuCrashInfo", 0) == 1);
-    ID3D12Device *dev = nullptr;
-    HRESULT hr = D3D12CreateDevice(static_cast<IUnknown *>(sel.selected_adapter),
-                                   D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev));
+    ID3D12Device *dev = mgpu::early_preclaim::device_for(sel.selected_luid);
+    HRESULT hr = S_OK;
+    if (dev != nullptr)
+    {
+        mgpu::diag::info("[MGPU][P0] T3 is reusing the early-preclaimed neural D3D12 device; "
+                         "this preserves the device NVAPI bound first.");
+    }
+    else
+    {
+        hr = D3D12CreateDevice(static_cast<IUnknown *>(sel.selected_adapter),
+                               D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev));
+    }
     if (FAILED(hr))
     {
         snprintf(line, sizeof line,

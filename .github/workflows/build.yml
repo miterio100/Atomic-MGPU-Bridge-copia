@@ -75,6 +75,29 @@ jobs:
             exit 1
           }
 
+      # Build ReShade with the MGPU pre-device callback. This invokes the
+      # add-on with the original D3D12CreateDevice trampoline before ReShade
+      # creates the game's first device, so the add-on can claim the neural GPU.
+      - name: Fetch and patch ReShade source
+        shell: bash
+        run: |
+          git clone https://github.com/crosire/reshade.git _reshade
+          git -C _reshade checkout --detach "${RESHADE_SHA}"
+          git -C _reshade submodule update --init --depth 1
+          git -C _reshade apply "$GITHUB_WORKSPACE/patches/reshade-pre-device.patch"
+          git -C _reshade diff --check
+
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: Build patched ReShade DXGI proxy
+        shell: pwsh
+        run: |
+          msbuild _reshade/ReShade.sln /m /t:ReShade /p:Configuration=Release '/p:Platform=64-bit'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $reshadeDll = Resolve-Path '_reshade/bin/x64/Release/ReShade64.dll' -ErrorAction Stop
+          New-Item -ItemType Directory -Force -Path build/reshade | Out-Null
+          Copy-Item -LiteralPath $reshadeDll.Path -Destination build/reshade/dxgi.dll -Force
+
       # NGX headers land FLATTENED at ext/ngx/nvsdk_ngx.h, mirroring the
       # ReShade layout. CMakeLists.txt is closed and gains no include
       # directory, so src/ reaches them with a quote include relative to
@@ -116,6 +139,7 @@ jobs:
       - name: Configure
         # CI1: the CPU-only tests (adapter selection, Steam overlay guard, FG
         # clock, AMD FSR chain) are built and run on every push.
+        shell: bash
         run: cmake -B build -A x64 -DMGPU_BUILD_TESTS=ON
 
       - name: Build
@@ -233,7 +257,7 @@ jobs:
           [ "$MISSING" -eq 0 ] || exit 1
 
       # The artifact is the complete deploy set. Unpack it into
-      # <game>\...\Binaries\Win64\ beside dxgi.dll: six files at the zip root,
+      # <game>\...\Binaries\Win64\ beside dxgi.dll: nine files at the zip root,
       # plus reshade-shaders\Shaders\mgpu_depth_tap.fx, which must keep its
       # path because ReShade loads it from a shader search path rather than
       # from the game folder.
@@ -261,6 +285,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p _deploy
+          cp build/reshade/dxgi.dll _deploy/
+          cp _reshade/LICENSE.md _deploy/ReShade-LICENSE.md
           cp "$ADDON_PATH" _deploy/nvngx.dll_mgpu_bridge.addon64
           cp build/Release/nvngx.dll_mgpu_forwarder.dll _deploy/
           # The complete drop-in set. mgpu.ini in particular MUST ship beside
@@ -287,6 +313,8 @@ jobs:
           cp assets/reshade-shaders/Shaders/mgpu_depth_tap.fx _deploy/reshade-shaders/Shaders/
           find _deploy -type f | sort
           test -f _deploy/nvngx.dll_mgpu_bridge.addon64
+          test -f _deploy/dxgi.dll
+          test -f _deploy/ReShade-LICENSE.md
           test -f _deploy/nvngx.dll_mgpu_forwarder.dll
           test -f _deploy/mgpu.ini
           test -f _deploy/reshade-shaders/Shaders/mgpu_depth_tap.fx
@@ -303,7 +331,8 @@ jobs:
           grep -vE '^\s*(;|$)' _deploy/mgpu.ini || true
 
 
-      # The artifact is eight files. Stated as a number so that a file added to
+      # The artifact is ten files, including the patched ReShade proxy and its license.
+      # Stated as a number so that a file added to
       # assets/ without a decision cannot reach a user's game folder unnoticed.
       #
       # 0.2.0 added mgpu_depth_tap.fx; P1.0d adds the caller-forwarder DLL.
@@ -315,8 +344,8 @@ jobs:
         shell: bash
         run: |
           COUNT=$(find _deploy -type f | wc -l)
-          if [ "$COUNT" -ne 8 ]; then
-            echo "::error::_deploy holds $COUNT files, expected 8"
+          if [ "$COUNT" -ne 10 ]; then
+            echo "::error::_deploy holds $COUNT files, expected 10"
             find _deploy -type f | sort
             exit 1
           fi
