@@ -216,6 +216,20 @@ void run(int producers, int stoppers, int iters)
 
 static void test_fg_stress()
 {
+    // Exercise LR111 once without competing producers or stoppers. In the
+    // stress model below, a job carrying kind=2 is intentionally replaceable
+    // by a newer frame before the present thread consumes it, so relying on
+    // that race to cover self-stop made this test nondeterministic on CI.
+    CHECK(fg::handoff(2));
+    for (int i = 0; i < 10000 && fg::self_asks.load() == 0; ++i) pause_us(50);
+    CHECK(fg::self_asks.load() > 0);
+    if (fg::failed.load())
+    {
+        fg::stop_thread();
+        fg::owner_stops_after_ask.fetch_add(1);
+    }
+    CHECK(fg::owner_stops_after_ask.load() > 0);
+
     fg::run(1, 1, 4000);                // today's shape: one bridge thread does both, here split in two
     fg::run(3, 2, 3000);                // more than today: the rule must still hold
     fg::run(2, 3, 2000);
