@@ -1,11 +1,11 @@
 name: build
 
 on:
-  # CI1 (IN51 review): every working branch, and pull requests into them.
+  # Build each branch that carries an installable or experimental game fix.
   push:
-    branches: [main, master, fps-hud]
+    branches: ['**']
   pull_request:
-    branches: [main, master, fps-hud]
+    branches: ['**']
   workflow_dispatch:
 
 concurrency:
