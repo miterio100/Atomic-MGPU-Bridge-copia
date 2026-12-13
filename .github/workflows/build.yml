@@ -245,8 +245,8 @@ jobs:
       # resolves the module owning its caller's return address and requires
       # that module's file path to contain the literal substring
       # "nvngx.dll"; a caller that fails the test gets 0xBAD00002
-      # FAIL_PlatformError. The add-on is itself the module that calls the
-      # snippet, so its own name is what has to satisfy the check.
+      # FAIL_PlatformError. P1.0d routes feature calls through a separate
+      # nvngx.dll_mgpu_forwarder.dll, making that the immediate caller module.
       #
       # The rename lives in this step rather than in CMakeLists.txt on
       # purpose: CMakeLists.txt stays closed, and the "Verify artifact name"
@@ -262,6 +262,7 @@ jobs:
         run: |
           mkdir -p _deploy
           cp "$ADDON_PATH" _deploy/nvngx.dll_mgpu_bridge.addon64
+          cp build/Release/nvngx.dll_mgpu_forwarder.dll _deploy/
           # The complete drop-in set. mgpu.ini in particular MUST ship beside
           # the add-on: P7.2 resolves it from the add-on's own directory rather
           # than the working directory, so a package without it silently runs
@@ -286,6 +287,7 @@ jobs:
           cp assets/reshade-shaders/Shaders/mgpu_depth_tap.fx _deploy/reshade-shaders/Shaders/
           find _deploy -type f | sort
           test -f _deploy/nvngx.dll_mgpu_bridge.addon64
+          test -f _deploy/nvngx.dll_mgpu_forwarder.dll
           test -f _deploy/mgpu.ini
           test -f _deploy/reshade-shaders/Shaders/mgpu_depth_tap.fx
           case "$(ls _deploy)" in

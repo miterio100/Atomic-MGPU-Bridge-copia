@@ -1,6 +1,7 @@
 // MGPU Bridge - the private D3D12 device on the selected adapter (T3;
 // the device-removal poll accessor arrives with T4)
 #include "dred.hpp"   // GC1 (LR175)
+#include "ngx_forwarder.hpp" // P1.0d: caller-identity forwarder for NGX snippet calls
 #include "ring_lab_d3d12.hpp"
 #include "adaptive_ring_policy.hpp"
 #include <windows.h>
@@ -4300,9 +4301,9 @@ bool device_removed_reason(HRESULT &out)
 //
 //   1. CreateFeature(Reserved18) returned 0xBAD0000B in 0 ms - the NGX
 //      core rejecting a feature it has no snippet mapping for. The feature
-//      calls are therefore routed to nvngx_dlssnr.dll, which requires this
-//      module's file name to contain "nvngx.dll" (hence the deploy name
-//      nvngx.dll_mgpu_bridge.addon64).
+//      calls are therefore routed to nvngx_dlssnr.dll, which requires its
+//      caller module's file name to contain "nvngx.dll". The deployed helper
+//      DLL supplies that immediate caller identity (P1.0d).
 //   2. We were blind to NGX's own diagnostics. An application-form Init
 //      with a log callback fixes that; the driver's lines arrive prefixed
 //      [MGPU][P1.0c][NGX].
@@ -4332,11 +4333,9 @@ namespace
     //   snippet  CreateFeature, ReleaseFeature, EvaluateFeature
     //
     // The snippet inspects its caller's return address and requires the
-    // owning module's file name to contain the substring "nvngx.dll" -
-    // which is why this add-on now deploys as
-    // nvngx.dll_mgpu_bridge.addon64. Every snippet call therefore has to
-    // originate from inside this module, and none of them may be forwarded
-    // through a helper in another DLL. A caller that fails that test gets
+    // owning module's file name to contain the substring "nvngx.dll". The
+    // add-on name alone did not satisfy this on the user's runtime, so P1.0d
+    // routes feature calls through nvngx.dll_mgpu_forwarder.dll. A caller that fails that test gets
     // 0xBAD00002 FAIL_PlatformError, which is a distinct code from the one
     // above and tells us the routing changed something.
     //
@@ -4471,7 +4470,8 @@ namespace
     {
         __try
         {
-            return fn(cl, feat, params, out);
+            return (NVSDK_NGX_Result)mgpu::ngx_forwarder::create(
+                (void *)fn, cl, (unsigned int)feat, params, (void **)out);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -5842,7 +5842,7 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
         if (handle != nullptr)
         {
             mgpu::diag::info("[MGPU][P1.0c] teardown: ReleaseFeature ...");
-            const NVSDK_NGX_Result r = p_release(handle);
+            const NVSDK_NGX_Result r = (NVSDK_NGX_Result)mgpu::ngx_forwarder::release((void *)p_release, (void *)handle);
             snprintf(line, sizeof line, "[MGPU][P1.0c] teardown: ReleaseFeature result=0x%08X (%s)",
                      (unsigned)r, ngx_result_name(r));
             mgpu::diag::info(line);
@@ -6473,8 +6473,8 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
     //
     //   Success        the feature exists on the non-game adapter.
     //   0xBAD0000B     unchanged - the routing was not the difference.
-    //   0xBAD00002     FAIL_PlatformError: the snippet's caller check
-    //                  rejected us, so the module rename did not satisfy it.
+    //   0xBAD00002     FAIL_PlatformError: the runtime rejected the request;
+    //                  the helper's P1.0d log confirms whether the caller shim loaded.
     //   0xBAD0000C     FAIL_OutOfDate: a version gate - which also proves
     //                  the feature id is right.
     {
@@ -6482,7 +6482,8 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
         QueryPerformanceFrequency(&f);
         QueryPerformanceCounter(&t0);
         const NVSDK_NGX_Result r =
-            p_create(pcmd, NVSDK_NGX_Feature_Reserved18, params, &handle);
+            (NVSDK_NGX_Result)mgpu::ngx_forwarder::create((void *)p_create, pcmd,
+                (unsigned int)NVSDK_NGX_Feature_Reserved18, params, (void **)&handle);
         QueryPerformanceCounter(&t1);
 
         const double ms = (f.QuadPart > 0)
@@ -6839,7 +6840,7 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
             params->Set("DLSSNR.Reset", 1u);
 
             QueryPerformanceCounter(&e0);
-            er[i] = p_evaluate(pcmd, handle, params, nullptr);
+            er[i] = (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)p_evaluate, pcmd, handle, params, nullptr);
             QueryPerformanceCounter(&e1);
             const double ems = (f.QuadPart > 0)
                 ? ((double)(e1.QuadPart - e0.QuadPart) * 1000.0 / (double)f.QuadPart) : 0.0;
@@ -6862,7 +6863,7 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
                 params->Set("DLSSNR.DepthSubrectWidth", (unsigned int)width);
                 params->Set("DLSSNR.DepthSubrectHeight", (unsigned int)height);
                 used_depth = true;
-                er[i] = p_evaluate(pcmd, handle, params, nullptr);
+                er[i] = (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)p_evaluate, pcmd, handle, params, nullptr);
                 snprintf(line, sizeof line,
                          "[MGPU][P1.2] EvaluateFeature %s (with depth): result=0x%08X (%s)",
                          labels[i], (unsigned)er[i], ngx_result_name(er[i]));
@@ -7272,7 +7273,7 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
                     for (int k = 0; k < REPEATS; ++k)
                     {
                         params->Set("DLSSNR.Reset", 1u);
-                        last = p_evaluate(pcmd, handle, params, nullptr);
+                        last = (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)p_evaluate, pcmd, handle, params, nullptr);
                         if (last != NVSDK_NGX_Result_Success) ++fails;
                         if (k + 1 < REPEATS) uav_barrier(tex_out[0]);
                     }
@@ -7496,7 +7497,7 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
                 params->Set("DLSSNR.Output", tex_out[0]);
                 params->Set("DLSSNR.Intensity", INTENSITY_LO);
                 params->Set("DLSSNR.Reset", 1u);
-                const NVSDK_NGX_Result er = p_evaluate(pcmd, handle, params, nullptr);
+                const NVSDK_NGX_Result er = (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)p_evaluate, pcmd, handle, params, nullptr);
 
                 snprintf(line, sizeof line,
                          "[MGPU][P4.2] EvaluateFeature depth=%s: result=0x%08X (%s)",
@@ -7821,7 +7822,7 @@ bool ngx_probe(UINT width, UINT height, const ngx_input_frame *ext)
                 params->Set("DLSSNR.Intensity", INTENSITY_LO);
                 params->Set("DLSSNR.Reset", 1u);
 
-                p14r = p_evaluate(pcmd, handle, params, nullptr);
+                p14r = (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)p_evaluate, pcmd, handle, params, nullptr);
                 snprintf(line, sizeof line,
                          "[MGPU][P1.4] EvaluateFeature on TRANSITED input: result=0x%08X (%s) "
                          "intensity=%.2f", (unsigned)p14r, ngx_result_name(p14r), INTENSITY_LO);
@@ -14256,7 +14257,9 @@ bool dg_ensure(stream_state &s, ID3D12GraphicsCommandList *cl, ID3D12Resource *l
     p->Set("DLSSG.DynamicResolution", 0u);
     LARGE_INTEGER t0{}, t1{}, fq{};
     QueryPerformanceCounter(&t0);
-    const NVSDK_NGX_Result r = g_dg.create(cl, NVSDK_NGX_Feature_FrameGeneration, p, &g_dg.handle);
+    const NVSDK_NGX_Result r = (NVSDK_NGX_Result)mgpu::ngx_forwarder::create(
+        (void *)g_dg.create, cl, (unsigned int)NVSDK_NGX_Feature_FrameGeneration, p,
+        (void **)&g_dg.handle);
     QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
     snprintf(line, sizeof line,
              "[MGPU][%s] CreateFeature(FrameGeneration) on the neural card at %ux%u fmt=%u (vectors/depth %ux%u): "
@@ -14355,7 +14358,7 @@ NVSDK_NGX_Result dg_evaluate(stream_state &s, ID3D12GraphicsCommandList *cl, uns
     dg_set_sub(p, "Backbuffer", g_dg.w, g_dg.h);
     dg_set_sub(p, "OutputInterpolated", g_dg.w, g_dg.h);
     dg_set_sub(p, "OutputReal", g_dg.w, g_dg.h);
-    return g_dg.eval(cl, g_dg.handle, p, nullptr);
+    return (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)g_dg.eval, cl, g_dg.handle, p, nullptr);
 }
 
 // ---- DLSSG1: FrameGen=4, the generator in the FSR slot ----
@@ -14768,7 +14771,8 @@ void dgp_frame(stream_state &s, ID3D12GraphicsCommandList *cl, unsigned ii, ID3D
 // From stream_release (the NR queue is drained there).
 void dgp_release()
 {
-    if (g_dg.handle != nullptr && g_dg.release != nullptr) (void)g_dg.release(g_dg.handle);
+    if (g_dg.handle != nullptr && g_dg.release != nullptr)
+        (void)mgpu::ngx_forwarder::release((void *)g_dg.release, (void *)g_dg.handle);
     g_dg.handle = nullptr;
     g_dg.up = false; g_dg.tried = false; g_dg.last_fid = 0; g_dg.cur_mfc = 0;
     for (unsigned i = 0; i < 2u; ++i) if (g_dg.in[i]) { g_dg.in[i]->Release(); g_dg.in[i] = nullptr; }
@@ -16077,14 +16081,14 @@ static bool g0_stage_release(stream_state &s, bool game_q_done)
         if (s.nr_release != nullptr)
             for (int i = (int)stream_state::MAX_PASSES - 1; i >= 0; --i)
                 if (s.nr_handle[i] != nullptr)
-                { if (!sf_keep) (void)s.nr_release(s.nr_handle[i]); s.nr_handle[i] = nullptr; }
+                { if (!sf_keep) (void)mgpu::ngx_forwarder::release((void *)s.nr_release, (void *)s.nr_handle[i]); s.nr_handle[i] = nullptr; }
         for (unsigned i = 0; i < stream_state::MAX_PASSES; ++i) s.nr_handle[i] = nullptr;
 
         // C2-SR teardown, in the same order and for the same reason as R26 and
         // R28-B: the feature goes before the resources it was created against,
         // and nothing is freed while the GPU may still be reading it.
         if (s.sr_handle != nullptr && s.sr_release != nullptr)
-        { if (!sf_keep) (void)s.sr_release(s.sr_handle); }
+        { if (!sf_keep) (void)mgpu::ngx_forwarder::release((void *)s.sr_release, (void *)s.sr_handle); }
         s.sr_handle = nullptr;
         s.sr_ready = false;
         if (s.ds_pso  != nullptr) { if (!sf_keep) s.ds_pso->Release();  s.ds_pso  = nullptr; }
@@ -18362,7 +18366,7 @@ namespace
     void stream_sr_release_only(stream_state &s)
     {
         if (s.sr_handle != nullptr && s.sr_release != nullptr)
-        { (void)s.sr_release(s.sr_handle); }
+        { (void)mgpu::ngx_forwarder::release((void *)s.sr_release, (void *)s.sr_handle); }
         s.sr_handle = nullptr;
         s.sr_ready  = false;
         if (s.ds_pso  != nullptr) { s.ds_pso->Release();  s.ds_pso  = nullptr; }
@@ -18762,12 +18766,10 @@ namespace
         // FEATURE calls to the snippet. The snippet for Super Resolution is
         // nvngx_dlss.dll rather than nvngx_dlssnr.dll; everything else about
         // the arrangement is unchanged, including the caller-identity gate,
-        // which this module already satisfies by deploying as
-        // nvngx.dll_mgpu_bridge.addon64.
+        // which feature calls satisfy through the P1.0d forwarder module.
         //
-        // If this returns 0xBAD00002 FAIL_PlatformError instead, the routing
-        // worked and the caller check failed, which is a different problem with
-        // a different fix. The two codes are worth telling apart.
+        // The forwarder now supplies the expected caller identity; the
+        // P1.0d log also confirms it loaded before this feature call.
         ngx_modules mods;
         mods.core = ngx_find_core(nullptr);   // R240
         // C2-SR-c. SRSnippet=1 (default) prefers the driver's copy; 0 keeps the
@@ -19066,9 +19068,9 @@ namespace
 
         mgpu::diag::info("[MGPU][C2-SR] arm step 6: entering CreateFeature(SuperSampling) - "
                          "IF THIS IS THE LAST LINE, IT DIED INSIDE NGX");
-        const NVSDK_NGX_Result cr = p_cre(s.nl,
-                                          (NVSDK_NGX_Feature)NVSDK_NGX_Feature_SuperSampling,
-                                          s.sr_params, &s.sr_handle);
+        const NVSDK_NGX_Result cr = (NVSDK_NGX_Result)mgpu::ngx_forwarder::create(
+            (void *)p_cre, s.nl, (unsigned int)NVSDK_NGX_Feature_SuperSampling,
+            s.sr_params, (void **)&s.sr_handle);
 
         sh = s.nl->Close();
         if (SUCCEEDED(sh))
@@ -19089,7 +19091,7 @@ namespace
                               "feature handle is not safe to use, so SRUpscale is off for "
                               "this run rather than left armed on unexecuted init work.");
             if (s.sr_handle != nullptr && s.sr_release != nullptr)
-            { (void)s.sr_release(s.sr_handle); s.sr_handle = nullptr; }
+            { (void)mgpu::ngx_forwarder::release((void *)s.sr_release, (void *)s.sr_handle); s.sr_handle = nullptr; }
             return false;
         }
         snprintf(line, sizeof line,
@@ -34133,7 +34135,8 @@ static bool rs_poll(stream_state &s, std::unique_lock<std::mutex> &lk)
     const bool had_dg = g_dg.handle != nullptr;
     if (had_dg)
     {
-        if (g_dg.release != nullptr) (void)g_dg.release(g_dg.handle);
+        if (g_dg.release != nullptr)
+            (void)mgpu::ngx_forwarder::release((void *)g_dg.release, (void *)g_dg.handle);
         g_dg.handle = nullptr;
         g_dg.up = false; g_dg.tried = false; g_dg.last_fid = 0; g_dg.cur_mfc = 0;
     }
@@ -36538,7 +36541,7 @@ void stream_poll()
                     if (pi == 0u && rst != 0u) tc_nr_reset = true;   // TC1
 
                     const NVSDK_NGX_Result er =
-                        s.nr_eval(s.nl, s.nr_handle[pi], s.nr_params, nullptr);
+                        (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)s.nr_eval, s.nl, s.nr_handle[pi], s.nr_params, nullptr);
                     if (nr16_on)   // R208
                         mgpu::nr16::decode(s.nl, ii, dst, er == NVSDK_NGX_Result_Success);
                     ++s.nr_evals;
@@ -36790,7 +36793,7 @@ void stream_poll()
                     if (fv_only && rst != 0u) tc_nr_reset = true;   // LR112: TC1 - the region is this frame's NR
                     // LR112: the region pass's own GPU time (every mode), logged as FV6.
                     if (s.fv_qh != nullptr) { s.nl->EndQuery(s.fv_qh, D3D12_QUERY_TYPE_TIMESTAMP, 0); }
-                    const NVSDK_NGX_Result fer = s.nr_eval(s.nl, s.nr_handle[1], s.nr_params, nullptr);
+                    const NVSDK_NGX_Result fer = (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)s.nr_eval, s.nl, s.nr_handle[1], s.nr_params, nullptr);
                     if (s.fv_qh != nullptr) { s.nl->EndQuery(s.fv_qh, D3D12_QUERY_TYPE_TIMESTAMP, 1); s.fv_marked = true; s.fv_rec_mode = fv_n2 ? 5 : fv_mode; }
                     if (fer == NVSDK_NGX_Result_Success)
                     {
@@ -36943,7 +36946,7 @@ void stream_poll()
                     const unsigned rst2 = s.fov_first ? 1u : 0u;
                     s.nr_params->Set("DLSSNR.Reset", rst2);
                     if (s.fv_qh != nullptr) s.nl->EndQuery(s.fv_qh, D3D12_QUERY_TYPE_TIMESTAMP, 0);
-                    const NVSDK_NGX_Result er2 = s.nr_eval(s.nl, s.nr_handle[1], s.nr_params, nullptr);
+                    const NVSDK_NGX_Result er2 = (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)s.nr_eval, s.nl, s.nr_handle[1], s.nr_params, nullptr);
                     if (s.fv_qh != nullptr) { s.nl->EndQuery(s.fv_qh, D3D12_QUERY_TYPE_TIMESTAMP, 1); s.fv_marked = true; s.fv_rec_mode = 5; }
                     barrier(s.nl, s.sr_nrout, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -37180,7 +37183,7 @@ void stream_poll()
 
                     if (s.gb_heap != nullptr) s.nl->EndQuery(s.gb_heap, D3D12_QUERY_TYPE_TIMESTAMP, 0);   // GB1
                     const NVSDK_NGX_Result sres =
-                        s.sr_eval(s.nl, s.sr_handle, s.sr_params, nullptr);
+                        (NVSDK_NGX_Result)mgpu::ngx_forwarder::evaluate((void *)s.sr_eval, s.nl, s.sr_handle, s.sr_params, nullptr);
                     if (s.gb_heap != nullptr) { s.nl->EndQuery(s.gb_heap, D3D12_QUERY_TYPE_TIMESTAMP, 1); s.gb_sr_marked = true; }
                     ++s.sr_evals;
                     if (sres != NVSDK_NGX_Result_Success)

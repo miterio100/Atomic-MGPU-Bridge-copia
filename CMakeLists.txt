@@ -26,6 +26,7 @@ endif()
 add_library(mgpu_bridge SHARED
     ${MGPU_RC_SOURCES}
     src/dllmain.cpp
+    src/ngx_forwarder.cpp
     src/diag.cpp
     src/dred.cpp
     src/adapter.cpp
@@ -112,6 +113,14 @@ add_library(mgpu_bridge SHARED
     src/cursormap.cpp
     src/live_panel.cpp
 )
+
+# The NGX snippet checks the caller module. Keep feature calls in this
+# separately named module so its caller identity contains "nvngx.dll".
+add_library(mgpu_ngx_forwarder SHARED src/ngx_forwarder_dll.cpp)
+set_target_properties(mgpu_ngx_forwarder PROPERTIES OUTPUT_NAME "nvngx.dll_mgpu_forwarder")
+if(MSVC)
+    target_compile_options(mgpu_ngx_forwarder PRIVATE /O2 /Ob0)
+endif()
 
 target_include_directories(mgpu_bridge PRIVATE
     "ext/reshade/include"
