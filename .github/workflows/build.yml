@@ -303,10 +303,11 @@ jobs:
           grep -vE '^\s*(;|$)' _deploy/mgpu.ini || true
 
 
-      # The artifact is seven files. Stated as a number so that a file added to
+      # The artifact is eight files. Stated as a number so that a file added to
       # assets/ without a decision cannot reach a user's game folder unnoticed.
       #
-      # 0.2.0 raised this from six, for mgpu_depth_tap.fx. COUNT RECURSIVELY:
+      # 0.2.0 added mgpu_depth_tap.fx; P1.0d adds the caller-forwarder DLL.
+      # COUNT RECURSIVELY:
       # that file is in a subdirectory, so `ls -1 _deploy` would see one entry
       # named reshade-shaders and count a directory as a file - it would pass
       # at seven whether the shader was inside it or not.
@@ -314,11 +315,12 @@ jobs:
         shell: bash
         run: |
           COUNT=$(find _deploy -type f | wc -l)
-          if [ "$COUNT" -ne 7 ]; then
-            echo "::error::_deploy holds $COUNT files, expected 7"
+          if [ "$COUNT" -ne 8 ]; then
+            echo "::error::_deploy holds $COUNT files, expected 8"
             find _deploy -type f | sort
             exit 1
           fi
+          test -f _deploy/nvngx.dll_mgpu_forwarder.dll
 
       - uses: actions/upload-artifact@v4
         with:
