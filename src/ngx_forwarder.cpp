@@ -9,7 +9,7 @@
 namespace
 {
     using call_create = mgpu::ngx_forwarder::result (__cdecl *)(void *, void *, unsigned int, void *, void **);
-    using call_evaluate = mgpu::ngx_forwarder::result (__cdecl *)(void *, void *, void *, void *);
+    using call_evaluate = mgpu::ngx_forwarder::result (__cdecl *)(void *, void *, void *, void *, void *);
     using call_release = mgpu::ngx_forwarder::result (__cdecl *)(void *, void *);
 
     struct forwarder_api
