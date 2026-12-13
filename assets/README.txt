@@ -122,6 +122,14 @@ Set G-SYNC to "full screen only" in the NVIDIA Control Panel.
 Turn the game's own DLSS Super Resolution on (any quality mode), so the game
 produces motion vectors.
 
+If the image shows motion smearing and ReShade.log identifies the correct
+motion-vector resource, it can be selected explicitly in mgpu.ini with
+MVecPin=fmt,width,height. For example, MVecPin=34,2293,960 selects an
+R16G16_FLOAT resource at 2293x960. The log reports whether that exact resource
+was found. If it is absent or fails the normal size filter, no other resource
+is substituted; remove MVecPin to restore automatic selection. The optional
+decode fields used by other Neural-coprocessor builds are not needed here.
+
 For 3x or 4x frame generation, cap the game's frame rate (in the game, RTSS
 or the NVIDIA Control Panel) so that game fps times the multiplier fits your
 monitor - about 40 fps for 4x on a 240 Hz screen.

@@ -685,6 +685,8 @@ float half_to_float(unsigned short h)
 std::atomic<int> g_mv_mode;                    // ini MVecProbe: 0 off, 1 on
 std::atomic<unsigned> g_mv_index;              // which RTV-ranked candidate
 std::atomic<unsigned> g_mvec_pick_n{0};        // R277d: MVecCandidate, which eligible transport candidate (0 = the rule's pick)
+std::atomic<bool> g_mvec_pin_on{false};         // LR177: exact format + extent pin from mgpu.ini
+std::atomic<unsigned> g_mvec_pin_fmt{0}, g_mvec_pin_w{0}, g_mvec_pin_h{0};
 unsigned long long g_mvec_pick_said = 0;       // R277d: the last pick logged
 std::atomic<unsigned> g_mvec_elig_n{0};         // R278: eligible candidates at the last pick
 std::atomic<bool> g_tap12_active{false};       // R278e: the D3D12 tap has run this session
@@ -2225,6 +2227,11 @@ void dump()
             // R277d: every eligible candidate, for MVecCandidate=N.
             struct elig { unsigned long long h; double area; unsigned long long e; unsigned w, hh, fmt; };   // R278f-r: format too
             elig el[16]; unsigned en = 0;
+            const bool pin_on = g_mvec_pin_on.load(std::memory_order_relaxed);
+            const unsigned pf = g_mvec_pin_fmt.load(std::memory_order_relaxed);
+            const unsigned pw = g_mvec_pin_w.load(std::memory_order_relaxed);
+            const unsigned ph = g_mvec_pin_h.load(std::memory_order_relaxed);
+            unsigned long long pin_handle = 0;
             {
                 const unsigned cn3 = g_mvec.n.load(std::memory_order_acquire);
                 for (unsigned i = 0; i < cn3; ++i)
@@ -2277,6 +2284,8 @@ void dump()
                     //
                     // Count survives only to break a tie between equals.
                     const double area = (double)c.width * (double)c.height;
+                    if (pin_on && c.format == pf && c.width == pw && c.height == ph)
+                        pin_handle = c.handle; // pin lookup covers all 64 census slots, not just the UI's top 16
                     if (en < 16u) { el[en].h = c.handle; el[en].area = area; el[en].e = ee; el[en].w = c.width; el[en].hh = c.height; el[en].fmt = c.format; ++en; }
                     if (area > best_area || (area == best_area && ee > best))
                     { best_area = area; best = ee; pick = c.handle; }
@@ -2291,12 +2300,50 @@ void dump()
                     if (el[b].area > el[a].area || (el[b].area == el[a].area && el[b].e > el[a].e))
                     { const elig t = el[a]; el[a] = el[b]; el[b] = t; }
             if (pn != 0u && pn < en) pick = el[pn].h;
+            // LR177: MVecPin=fmt,width,height selects one exact census resource.
+            // A missing match publishes no source (never silently falls back
+            // to a different buffer), and the status line changes only when
+            // the pin becomes available or disappears.
+            if (pin_on)
+            {
+                int match = -1;
+                for (unsigned a = 0; a < en; ++a)
+                    if (el[a].h == pin_handle)
+                    { match = (int)a; break; }
+                static int pin_status = -1; // -1 not reported, 0 absent, 1 matched
+                const int now_status = (pin_handle != 0) ? 1 : 0;
+                if (now_status != pin_status)
+                {
+                    char pl[300];
+                    if (pin_handle != 0)
+                    {
+                        if (match >= 0)
+                            snprintf(pl, sizeof pl,
+                                     "[MGPU][LR177] MVecPin matched eligible candidate #%d: fmt=%u %ux%u. "
+                                     "That exact resource is selected; no fallback candidate will be used.",
+                                     match, pf, pw, ph);
+                        else
+                            snprintf(pl, sizeof pl,
+                                     "[MGPU][LR177] MVecPin matched a resource outside the UI's top 16: fmt=%u %ux%u. "
+                                     "That exact resource is selected; no fallback candidate will be used.",
+                                     pf, pw, ph);
+                    }
+                    else
+                        snprintf(pl, sizeof pl,
+                                 "[MGPU][LR177] MVecPin fmt=%u %ux%u is not currently eligible; "
+                                 "no motion-vector source is published until that exact resource appears.",
+                                 pf, pw, ph);
+                    if (pin_handle != 0) mgpu::diag::info(pl); else mgpu::diag::warn(pl);
+                    pin_status = now_status;
+                }
+                pick = pin_handle;
+            }
             // R278f-r: once the stream is producing (the ring is laid out for the
             // current source), the dump may not move the source on its own: if the
             // current one is still eligible it stays; only gpu1's live switch
             // (mvec_pick_live) or an eviction changes it. Before that, re-picking
             // is as before (the arm's 240-frame stability hold covers it).
-            if (g_pick_locked.load(std::memory_order_relaxed))
+            if (!pin_on && g_pick_locked.load(std::memory_order_relaxed))
             {
                 const unsigned long long cur_src = g_mvec_src.load(std::memory_order_relaxed);
                 for (unsigned a = 0; a < en; ++a) if (el[a].h == cur_src) { pick = cur_src; break; }
@@ -3178,6 +3225,27 @@ mode mode_from_ini()
         const char *k4 = mgpu::config::find(buf, strlen(buf), "MVecCandidate");
         const int pn = (k4 != nullptr) ? atoi(k4) : 0;
         g_mvec_pick_n.store((pn >= 0 && pn < 8) ? (unsigned)pn : 0u, std::memory_order_relaxed);
+
+        // LR177: pin an exact game buffer by its format enumeration and extent.
+        // Any trailing fields from the Neural-coprocessor MVecPin format are
+        // intentionally ignored: Atomic's D3D12 hook copies the selected
+        // resource directly and has no decode/channel transform stage.
+        const char *kp = mgpu::config::find(buf, strlen(buf), "MVecPin");
+        unsigned pf = 0, pw = 0, ph = 0;
+        const bool pin_ok = kp != nullptr && sscanf(kp, "%u,%u,%u", &pf, &pw, &ph) == 3 &&
+                            pf != 0u && pw != 0u && ph != 0u && pw <= 16384u && ph <= 16384u;
+        g_mvec_pin_fmt.store(pin_ok ? pf : 0u, std::memory_order_relaxed);
+        g_mvec_pin_w.store(pin_ok ? pw : 0u, std::memory_order_relaxed);
+        g_mvec_pin_h.store(pin_ok ? ph : 0u, std::memory_order_relaxed);
+        g_mvec_pin_on.store(pin_ok, std::memory_order_relaxed);
+        if (kp != nullptr && !pin_ok)
+            mgpu::diag::warn("[MGPU][LR177] invalid MVecPin; expected fmt,width,height (for example 34,2293,960). Pin ignored.");
+        else if (pin_ok)
+        {
+            char pl[180];
+            snprintf(pl, sizeof pl, "[MGPU][LR177] MVecPin loaded: exact resource fmt=%u %ux%u.", pf, pw, ph);
+            mgpu::diag::info(pl);
+        }
     }
 
     const char *k = mgpu::config::find(buf, strlen(buf), "MetaProbeLogSeconds");
@@ -3399,6 +3467,13 @@ void mvec_pick_lock(bool on) { g_pick_locked.store(on, std::memory_order_relaxed
 
 void mvec_pick_live(int idx)
 {
+    if (g_mvec_pin_on.load(std::memory_order_relaxed))
+    {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true, std::memory_order_relaxed))
+            mgpu::diag::info("[MGPU][LR177] live candidate switching is ignored while MVecPin selects an exact resource.");
+        return;
+    }
     unsigned long long h = 0; unsigned w = 0, hh = 0;
     {
         std::lock_guard<std::mutex> lk(g_snap_cs);

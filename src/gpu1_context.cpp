@@ -34768,6 +34768,32 @@ void stream_poll()
     const unsigned long long completed_raw =
         (s.nfence != nullptr) ? (unsigned long long)s.nfence->GetCompletedValue() : 0;
 
+    // D3D12 returns UINT64_MAX from GetCompletedValue after device removal.
+    // It is a failure sentinel, not a frame count. Letting it reach the
+    // pacing and seal logic below makes the consumer believe billions of
+    // frames arrived and can submit more work to a removed device. Stop this
+    // stream before using the value. Keep the GPU objects for the ordered
+    // shutdown path: stream_release checks both adapters and retains anything
+    // whose completion cannot be proven.
+    if (completed_raw == UINT64_MAX)
+    {
+        const HRESULT game_removed = (s.gdev != nullptr) ? s.gdev->GetDeviceRemovedReason() : E_POINTER;
+        const HRESULT neural_removed = (s.ndev_b != nullptr) ? s.ndev_b->GetDeviceRemovedReason() : E_POINTER;
+        char removed_line[420];
+        snprintf(removed_line, sizeof removed_line,
+                 "[MGPU][LR176] shared frame fence returned UINT64_MAX (D3D12 device-removed sentinel); "
+                 "stopping the stream before pacing or neural submission. GetDeviceRemovedReason: "
+                 "game=0x%08X neural=0x%08X. The sentinel is not a completed frame count.",
+                 (unsigned)game_removed, (unsigned)neural_removed);
+        mgpu::diag::error(removed_line);
+        s.finished = true;
+        s.summarised = true; // no completion summary can be trusted after device removal
+        s.armed = false;     // stop game-thread recording and present-gate work
+        s.mvec_live.store(false, std::memory_order_release);
+        s.hud_live.store(false, std::memory_order_release);
+        return;
+    }
+
     // LR122 (PT1): the bridge is ready for a frame now (the poll's start - the
     // previous frame's GPU work was waited for in the previous poll). It takes
     // one if any arrived, else it is idle. Kept up to date whether PredictSend
