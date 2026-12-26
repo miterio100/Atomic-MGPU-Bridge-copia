@@ -1621,9 +1621,11 @@ HMODULE g_ut_xess_mod = nullptr;
 HMODULE g_ut_ffx_mod  = nullptr;
 bool    g_ut_said_xess = false, g_ut_said_ffx = false;
 
-const wchar_t *const kUtFfxNames[] = { L"amd_fidelityfx_dx12.dll",
-                                       L"amd_fidelityfx_upscaler_dx12.dll",
-                                       L"amd_fidelityfx_loader_dx12.dll" };
+// SDK 2.x applications call the loader. The upscaler DLL implements a
+// provider underneath it; hooking both can overwrite g_real_ffx_* with a
+// different ABI/implementation while a loader context is live.
+const wchar_t *const kUtFfxNames[] = { L"amd_fidelityfx_loader_dx12.dll",
+                                       L"amd_fidelityfx_dx12.dll" };
 
 bool ut_from_mgpu_folder(HMODULE m)
 {
@@ -1637,7 +1639,9 @@ bool ut_is_xess_mod(HMODULE m) { return m != nullptr && m == g_ut_xess_mod; }
 bool ut_is_ffx_mod(HMODULE m)
 {
     if (m == nullptr) return false;
-    if (m == g_ut_ffx_mod) return true;
+    // A split SDK must always be intercepted at the public loader.
+    if (HMODULE loader = GetModuleHandleW(L"amd_fidelityfx_loader_dx12.dll"))
+        return loader == m && !ut_from_mgpu_folder(loader);
     for (const wchar_t *n : kUtFfxNames)
     {
         HMODULE h = GetModuleHandleW(n);
@@ -3148,10 +3152,10 @@ void ut_on_load(void *base, const char *name)
         return;
     }
     if (m != 2 && (_stricmp(name, "amd_fidelityfx_dx12.dll") == 0 ||
-                   _stricmp(name, "amd_fidelityfx_upscaler_dx12.dll") == 0 ||
                    _stricmp(name, "amd_fidelityfx_loader_dx12.dll") == 0))
     {
-        if (ut_from_mgpu_folder(h) || ut_eat_slot(h, "ffxDispatch") == nullptr) return;
+        if (!ut_is_ffx_mod(h) || ut_eat_slot(h, "ffxDispatch") == nullptr) return;
+        g_ut_ffx_mod = h;
         g_ut_eat_ffx.store(ut_eat_ffx(h), std::memory_order_relaxed);
     }
 }
