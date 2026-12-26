@@ -216,6 +216,16 @@ void run(int producers, int stoppers, int iters)
 
 static void test_fg_stress()
 {
+    // Exercise the self-stop explicitly before the concurrent stress.
+    // Its newest-wins queue may legitimately drop every injected job 2.
+    CHECK(fg::handoff(2));
+    for (int i = 0; i < 5000 && fg::self_asks.load() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(fg::self_asks.load() > 0);
+    if (fg::failed.load()) {
+        fg::stop_thread();
+        fg::owner_stops_after_ask.fetch_add(1);
+    }
     fg::run(1, 1, 4000);                // today's shape: one bridge thread does both, here split in two
     fg::run(3, 2, 3000);                // more than today: the rule must still hold
     fg::run(2, 3, 2000);

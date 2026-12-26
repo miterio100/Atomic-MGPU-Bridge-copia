@@ -262,6 +262,9 @@ jobs:
         run: |
           mkdir -p _deploy
           cp "$ADDON_PATH" _deploy/nvngx.dll_mgpu_bridge.addon64
+          WORKER=$(find build -type f -name AtomicWorker.exe | head -n 1)
+          test -n "$WORKER"
+          cp "$WORKER" _deploy/AtomicWorker.exe
           # The complete drop-in set. mgpu.ini in particular MUST ship beside
           # the add-on: P7.2 resolves it from the add-on's own directory rather
           # than the working directory, so a package without it silently runs
@@ -312,8 +315,8 @@ jobs:
         shell: bash
         run: |
           COUNT=$(find _deploy -type f | wc -l)
-          if [ "$COUNT" -ne 7 ]; then
-            echo "::error::_deploy holds $COUNT files, expected 7"
+          if [ "$COUNT" -ne 8 ]; then
+            echo "::error::_deploy holds $COUNT files, expected 8"
             find _deploy -type f | sort
             exit 1
           fi

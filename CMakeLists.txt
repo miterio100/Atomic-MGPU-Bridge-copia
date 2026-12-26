@@ -12,6 +12,12 @@ cmake_minimum_required(VERSION 3.21)
 
 project(mgpu_bridge CXX)
 
+if(WIN32)
+    add_executable(AtomicWorker src/atomic_worker.cpp)
+    target_compile_features(AtomicWorker PRIVATE cxx_std_17)
+    target_link_libraries(AtomicWorker PRIVATE d3d12 dxgi user32)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
